@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +77,17 @@ func startRawUpstream(t *testing.T, reply string) *rawUpstream {
 				defer c.Close()
 				br := bufio.NewReader(c)
 				head, err := readHead(br)
+				if err != nil {
+					return
+				}
+				// 保留原始头的顺序，同时读完请求体，避免 Windows 在客户端仍写入时重置连接。
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				req, err := http.ReadRequest(bufio.NewReader(io.MultiReader(strings.NewReader(head), br)))
+				if err != nil {
+					return
+				}
+				_, err = io.Copy(io.Discard, req.Body)
+				_ = req.Body.Close()
 				if err != nil {
 					return
 				}
