@@ -594,8 +594,7 @@ func (a *App) SetCustomChannelsSyncer(fn func(channels []custom.ChannelConfig)) 
 }
 
 // noExplicitCheckin 不支持显式签到（手动按钮）的渠道。
-// WorkBuddy 国际版改为定时自动对话保活并领取日活奖励（详见 workbuddyai.DailyCheckin），
-// 无需用户手动触发，故也不提供手动签到入口；
+// WorkBuddy 国际版使用官方签到活动接口，支持手动与批量签到。
 // 千问办公无签到活动且每日积分服务端被动发放，无需领取/保活。
 // QoderCN/QoderCOM 已实现 campaigns 签到，支持手动按钮（上游同一套机制）。
 // 智谱清言已实现 activity-api 每日签到，支持手动按钮。
@@ -614,7 +613,7 @@ func (a *App) SetCustomChannelsSyncer(fn func(channels []custom.ChannelConfig)) 
 // 方法体仅补上「是否自定义渠道」这一动态判定。
 // ChatGPT 网页逆向通道：网页套餐无签到/领取动作，也无额度查询端点。
 func noExplicitCheckin(k provider.Kind) bool {
-	return k == provider.WorkBuddyAI || k == provider.QwenWork || k == provider.Oczen || k == provider.Kilo || k == provider.ZCode || k == provider.Gemini || k == provider.Cline || k == provider.Comate || k == provider.ChatGPT
+	return k == provider.QwenWork || k == provider.Oczen || k == provider.Kilo || k == provider.ZCode || k == provider.Gemini || k == provider.Cline || k == provider.Comate || k == provider.ChatGPT
 }
 
 func (a *App) noExplicitCheckinKind(k provider.Kind) bool {
@@ -1555,7 +1554,7 @@ func (a *App) afterAccountAdded(kind provider.Kind) {
 }
 
 // completeWbaiLogin 国际版登录成功：写 auth 文件、重载账号池、异步拉取初始积分。
-// 不触发签到（国际版无签到活动）；但必须拉一次余额，
+// 登录时不主动领取，交由手动或定时签到；但必须拉一次余额，
 // 否则新账号在面板上显示 0 积分，需用户手动点「刷新积分」才正确。
 func (a *App) completeWbaiLogin(r loginwbai.Result) {
 	log.Printf("workbuddyai 登录成功 uid=%s nickname=%s expires_in=%d refresh_token=%t",
@@ -3381,9 +3380,6 @@ func (a *App) CheckinAccount(uid string) (scheduler.CheckinResult, error) {
 		return scheduler.CheckinResult{}, fmt.Errorf("unknown account %s", uid)
 	}
 	if a.noExplicitCheckinKind(rt.Kind) {
-		if rt.Kind == provider.WorkBuddyAI {
-			return scheduler.CheckinResult{}, fmt.Errorf("workbuddyai 渠道无需手动签到，已定时自动领取日活奖励")
-		}
 		return scheduler.CheckinResult{}, fmt.Errorf("%s 渠道不支持手动签到", rt.Kind)
 	}
 	res, err := rt.Scheduler.CheckinAccount(uid)
@@ -3443,7 +3439,7 @@ func (a *App) CheckinAll() []scheduler.CheckinResult {
 }
 
 // CreditRefreshInterval 积分自动刷新间隔。
-// 无签到活动的渠道（如 WorkBuddy 国际版）积分不随签到更新，
+// 无签到活动的渠道（如千问办公）积分不随签到更新，
 // 若不定期刷新：面板长期显示旧值（新账号则一直为 0），
 // 且 Pool.Pick() 的最早到期时刻会因此长期陈旧而选错账号。
 //

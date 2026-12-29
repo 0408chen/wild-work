@@ -88,6 +88,10 @@ func (e *SOLOStreamError) Kind() provider.ErrKind {
 // ParseSOLOLine 解析一条事件（eventName 为 event 行值，dataLine 为 data 行值）。
 func ParseSOLOLine(eventName, dataLine string) (*SOLOEvent, error) {
 	ev := &SOLOEvent{Event: strings.TrimSpace(eventName)}
+	if ev.Event == "turn_completion" {
+		ev.Event = "done"
+		ev.FinishReason = "stop"
+	}
 	if dataLine == "" {
 		return ev, nil
 	}
@@ -96,7 +100,11 @@ func ParseSOLOLine(eventName, dataLine string) (*SOLOEvent, error) {
 		return nil, err
 	}
 	switch ev.Event {
-	case "output":
+	case "output", "thought":
+		if ev.Event == "thought" {
+			ev.Event = "output"
+			ev.Response, _ = raw["thought"].(string)
+		}
 		if v, ok := raw["response"].(string); ok {
 			ev.Response = v
 		}
@@ -110,7 +118,12 @@ func ParseSOLOLine(eventName, dataLine string) (*SOLOEvent, error) {
 		ev.Usage = raw
 	case "done":
 		if v, ok := raw["finish_reason"].(string); ok {
-			ev.FinishReason = v
+			if v != "" {
+				ev.FinishReason = v
+			}
+			if v == "max_tokens" {
+				ev.FinishReason = "length"
+			}
 		}
 	case "error":
 		if v, ok := raw["code"].(float64); ok {
@@ -131,8 +144,10 @@ func ParseSOLOLine(eventName, dataLine string) (*SOLOEvent, error) {
 
 // sseState 维护一行 SSE 的 event/data 跨行累积。
 type sseState struct {
-	event string
-	data  strings.Builder
+	calls   []agentCall
+	badCall bool
+	event   string
+	data    strings.Builder
 }
 
 // reset 清空状态（事件边界触发）。
@@ -149,7 +164,15 @@ func scanLine(st *sseState, line string) *SOLOEvent {
 			st.reset()
 			return nil
 		}
+		if st.event == "tool_call" {
+			st.addCall(st.data.String())
+			st.reset()
+			return nil
+		}
 		ev, err := ParseSOLOLine(st.event, st.data.String())
+		if err == nil && ev.Event == "done" {
+			st.finishCalls(ev)
+		}
 		st.reset()
 		if err != nil {
 			return nil
@@ -211,6 +234,7 @@ func AggregateWithModel(r io.Reader, model string) (map[string]any, error) {
 			case "token_usage":
 				usage = ev.Usage
 			case "done":
+				mergeToolCallJSON(toolCalls, &toolOrder, ev.ToolCalls)
 				if ev.FinishReason != "" {
 					finishReason = ev.FinishReason
 				}
@@ -500,6 +524,11 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 				// 取值会永远拿到 nil → 记账流水丢失 token（客户端不受影响，
 				// usage 已透传；仅网关自身统计为空）。
 				usage = pendingUsage
+				if len(ev.ToolCalls) > 0 {
+					if err := writeChunk(map[string]any{"tool_calls": ev.ToolCalls}, ""); err != nil {
+						return usage, err
+					}
+				}
 				if err := writeChunk(map[string]any{}, ev.FinishReason); err != nil {
 					return usage, err
 				}

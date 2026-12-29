@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"wild-work/internal/auth"
@@ -23,7 +24,8 @@ import (
 
 // Client 国际版上游 HTTP 客户端。Base 可覆盖以便测试。
 type Client struct {
-	HTTP *http.Client
+	checkinLocks sync.Map
+	HTTP         *http.Client
 	// StreamHTTP 用于对话流（SSE）。与 traework/glm 同款模式（见 R35）：
 	// 流式请求不得设 Client.Timeout——它覆盖整个响应体读取，长回答会在超时点被
 	// 掐断且无终止帧（issue #42 实测：tool_call 写到一半被断）。
@@ -31,7 +33,7 @@ type Client struct {
 	// IdleTimeout 聊天 SSE 流中空闲超时（StreamHTTP 无总时长上限，靠本字段兜底
 	// 「上游中途卡死」）。<=0 表示禁用（测试用）。
 	IdleTimeout time.Duration
-	Base       string // 默认 https://www.workbuddy.ai
+	Base        string // 默认 https://www.workbuddy.ai
 }
 
 // New 生产默认。配置连接池减少 TLS 握手。
@@ -52,7 +54,7 @@ func NewWithTimeout(timeout time.Duration) *Client {
 	return &Client{
 		HTTP:        &http.Client{Timeout: timeout, Transport: tr},
 		StreamHTTP:  &http.Client{Transport: tr}, // 共用 Transport（连接池复用），不设 Timeout
-		IdleTimeout: idle.DefaultTimeout,          // 流中空闲监控兜底（见 internal/idle）
+		IdleTimeout: idle.DefaultTimeout,         // 流中空闲监控兜底（见 internal/idle）
 		Base:        WBAIHost,
 	}
 }
@@ -572,89 +574,6 @@ func expireDate(ts string) string {
 // 与 expireDate() 分开的原因见其注释：键要稳定（不含时刻），值要精确（含时刻）。
 func expireDay(ts string) string {
 	return provider.ExpireDate(expireDate(ts))
-}
-
-// DailyCheckin 国际版的「每日活跃」任务：用免费模型对话一次保持账号活跃，
-// 并顺带探测签到活动是否开启（开启则自动领取）。
-//
-// 之所以复用 DailyCheckin 接口：调度器已在每个签到时刻对每个绑定账号调用它，
-// 正好满足「签到定时器每次触发时每个账号对话一次」的要求，无需新增调度路径。
-//
-// 对用户透明：不产生前端界面、不写签到状态标记（RecordCheckin 由调度器按
-// 返回结果自行处理，这里始终返回 nil 以避免污染签到状态）。
-func (c *Client) DailyCheckin(a *auth.Auth) error {
-	// 1) 签到活动探测 + 领取（国际版当前通常返回 10001 未开启，属正常）
-	c.tryClaimCheckin(a)
-	// 2) 免费模型对话一次，保持活跃
-	c.pokeActivity(a)
-	return nil
-}
-
-// tryClaimCheckin 探测签到活动；仅当 active 且未领取时才调用领取端点。
-// 任何失败静默忽略（活动未开启是常态，不应污染账号健康状态）。
-func (c *Client) tryClaimCheckin(a *auth.Auth) {
-	req, err := http.NewRequest(http.MethodPost, c.base()+"/billing/meter/checkin-activity-status", bytes.NewReader([]byte("{}")))
-	if err != nil {
-		return
-	}
-	billingHeaders(req, a)
-	data, err := c.doJSON(req)
-	if err != nil {
-		log.Printf("workbuddyai activity probe uid=%s: %v", a.UID, truncate(err.Error(), 120))
-		return
-	}
-	var st struct {
-		Active         bool `json:"active"`
-		TodayCheckedIn bool `json:"today_checked_in"`
-		DailyCredit    int  `json:"daily_credit"`
-	}
-	if json.Unmarshal(data, &st) != nil || !st.Active || st.TodayCheckedIn {
-		return
-	}
-	req2, err := http.NewRequest(http.MethodPost, c.base()+EpDailyCheckin, bytes.NewReader([]byte("{}")))
-	if err != nil {
-		return
-	}
-	billingHeaders(req2, a)
-	if _, err := c.doJSON(req2); err != nil {
-		log.Printf("workbuddyai checkin claim uid=%s: %v", a.UID, truncate(err.Error(), 120))
-		return
-	}
-	log.Printf("workbuddyai checkin claimed uid=%s daily_credit=%d", a.UID, st.DailyCredit)
-}
-
-// pokeActivity 用免费模型发一次最小对话请求，保持账号活跃。
-// 模型严格取自 freeModels（实测 x0.00，不扣积分）；全部失败时静默放弃。
-func (c *Client) pokeActivity(a *auth.Auth) {
-	payload, _ := json.Marshal(map[string]any{
-		"model":      freeModels[0],
-		"stream":     true,
-		"max_tokens": 16,
-		"messages": []map[string]any{
-			{"role": "system", "content": "You are a helpful assistant."},
-			{"role": "user", "content": "hi"},
-		},
-	})
-	for _, m := range freeModels {
-		var p map[string]any
-		_ = json.Unmarshal(payload, &p)
-		p["model"] = m
-		raw, _ := json.Marshal(p)
-		rc, status, _, err := c.ChatStream(a, raw)
-		if err != nil {
-			log.Printf("workbuddyai activity poke uid=%s model=%s: %v", a.UID, m, truncate(err.Error(), 120))
-			continue
-		}
-		if rc == nil {
-			log.Printf("workbuddyai activity poke uid=%s model=%s: upstream %d", a.UID, m, status)
-			continue
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(rc, 1<<20))
-		rc.Close()
-		log.Printf("workbuddyai activity poke uid=%s model=%s ok", a.UID, m)
-		return
-	}
-	log.Printf("workbuddyai activity poke uid=%s: all free models failed", a.UID)
 }
 
 // Classify 实现 provider.Upstream。

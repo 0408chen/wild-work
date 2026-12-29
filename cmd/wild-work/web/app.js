@@ -848,7 +848,7 @@ function varyColor(hex, i) {
   return hslToHex(((h + hShift) % 360 + 360) % 360, s, l2);
 }
 // 不支持显式签到（手动按钮）的渠道：
-// WorkBuddy 国际版不提供手动签到，而是自动对话保活领日活奖励；
+// WorkBuddy 国际版支持手动、批量和定时签到。
 // 千问办公无签到活动；OpenCodeZen 与 Kilo 是免密渠道，
 // 无账号概念（也无积分）。
 // 小浣熊已实现签到（setting_info 触发每日积分落账，见 internal/raccoon/checkin.go），支持手动按钮。
@@ -857,7 +857,7 @@ function varyColor(hex, i) {
 // Loomy 同样已实现签到（宠物每日打工奖励，见 internal/loomy/checkin.go），故也在名单外。
 // 注意：Loomy 的奖励判据是「当日有效对话轮次」（上游算），未在官方客户端用过该账号时
 // 领取结果会是「未达档位」——那是如实状态，不是按钮坏了。
-const NO_EXPLICIT_CHECKIN = new Set(["workbuddyai", "qwenwork", "oczen", "kilo", "zcode", "gemini", "cline", "comate", "chatgpt", "deepai"]);
+const NO_EXPLICIT_CHECKIN = new Set(["qwenwork", "oczen", "kilo", "zcode", "gemini", "cline", "comate", "chatgpt", "deepai"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g) || isCustomGroup(g); // 自定义渠道无签到活动（R66）
 // isCustomGroup 该分组是否为用户自定义 OpenAI 兼容渠道（R66）。
 // 以 state.custom_channels（后端 /api/state 下发，保存即热更新）为准，勿在前端另维护一份。
@@ -886,7 +886,6 @@ const isPasteKey = (ch) => PASTE_KEY_CHANNELS.has(ch);
 // 无手动签到渠道的状态文案：每个在 NO_EXPLICIT_CHECKIN 里的渠道都要有一条
 // （漏写就落兜底的「无签到」，把「每日积分自动发放」说成「不支持」）。
 const NO_CHECKIN_TAG = {
-  workbuddyai: "自动领日活奖励",
   qwenwork: "每日自动发放", // 积分由服务端 00:00 被动发放，无领取动作
   oczen: "不支持",
   kilo: "不支持",
@@ -1434,7 +1433,7 @@ const CHECKIN_PENDING_RE = /上游还没有发放|无可用签到活动|无领�
 function checkinStatusTag(a) {
   const msg = String(a.last_checkin_msg || "").trim();
   if (a.last_checkin_ok) {
-    const ok = msg && msg !== "ok" ? msg : "签到成功";
+    const ok = a.group === "workbuddyai" && msg ? msg.split(" · ")[0] : (msg && msg !== "ok" ? msg : "签到成功");
     return `<span class="tag ok" title="${esc(msg || "签到成功")}">${esc(ok)}</span>`;
   }
   if (CHECKIN_PENDING_RE.test(msg)) {
@@ -1448,9 +1447,7 @@ function checkinStatusTag(a) {
 // 列表里悄悄丢了」这类漂移；同时卡片模板的输出也因此逐字未变（票 02 的锚点要求）。
 function acctParts(a) {
     const noCheckin = noExplicitCheckin(a.group); // 无显式签到，签到按钮灰掉
-    const noCheckinTitle = a.group === "workbuddyai"
-      ? "无需手动签到：定时自动对话保活并领取日活奖励"
-      : `${chLabel(a.group)} 不支持手动签到`;
+    const noCheckinTitle = `${chLabel(a.group)} 不支持手动签到`;
 
     // 签到状态徽标。判断顺序：**先判「本渠道无签到」再判时间戳**（issue #210）。
     // 反过来（旧实现）会让灰分支永不可达——无签到渠道被巡检写过一次时间戳后，
@@ -2134,6 +2131,7 @@ const CHECKIN_NO_ELIGIBILITY_RE = /无积分领取活动资格|无领取资格/;
 function checkinToast(r) {
   const msg = r.msg || "";
   if (!r.ok) return `签到：${friendlyCheckinMsg(msg)}`;
+  if (/^今日已签到/.test(msg)) return `${msg}（剩余 ${r.remain}）`;
   if (/^今日已领取/.test(msg)) return `今日已领过：${msg}（剩余 ${r.remain}）`;
   // 注意「领取失败 http 400」里也可能带数字，故失败判据必须先于「含 +N」判据。
   if (CHECKIN_NO_ELIGIBILITY_RE.test(msg)) return `无领取资格：${msg}`;
@@ -2251,9 +2249,8 @@ let pendingChannel = null;
 // 待执行动作："login" = 打开浏览器登录，"import" = 从本机客户端导入。
 // 小浣熊两种都支持，由弹窗里的两个按钮分别设定。
 let pendingAction = "login";
-// 无手动签到渠道的登录提示差异文案（国际版会自动领日活奖励）。
+// 无手动签到渠道的登录提示差异文案。
 const NO_CHECKIN_LOGIN_HINT = {
-  workbuddyai: "（无需手动签到，定时自动对话保活并领取日活奖励）",
   qwenwork: "（每日积分服务端 00:00 自动发放；若浏览器已登录千问办公则全自动完成，否则需扫码一次）",
   monkeycode: "（凭据来自本机已登录的 MonkeyCode 客户端；上游无续期接口，客户端重新登录后需再次导入）",
   raccoon: "（支持「网页版登录」与「从客户端导入」两种方式；access_token 约 1 小时，本工具会自动续期，上游刷新时会轮换 refresh_token）",

@@ -572,3 +572,7 @@ rg -o '\]\((docs/[^)]+\.md)\)' -r '$1' AGENTS.md README.md DEVELOPMENT.md \
   git check-ignore -q "$f" && echo "❌ 未入库（死链）: $f" || echo "✅ $f"
 done
 ```
+
+## 分支实现说明
+
+本分支的国际版签到与 TraeCode 通道行为以 [分支协议说明](docs/决议项.md#分支协议说明) 为准。提交仅包含离线测试，禁止引入真实凭据和账号快照。

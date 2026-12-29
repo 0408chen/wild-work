@@ -59,7 +59,7 @@ func TestRaccoonCheckinWiring(t *testing.T) {
 	// internal/loomy/checkin.go），故它们**不再**属于这一组，而由
 	// TestMonkeyCodeCheckinWiring / TestLoomyCheckinWiring 正向锁定。
 	for _, k := range []provider.Kind{
-		provider.WorkBuddyAI, provider.QwenWork,
+		provider.QwenWork,
 		provider.Oczen, provider.Cline,
 	} {
 		if !noExplicitCheckin(k) {
@@ -107,5 +107,11 @@ func TestRaccoonCheckinWiring(t *testing.T) {
 		if !strings.Contains(main, want) {
 			t.Errorf("❌ main.go 缺少 %q —— 签到结果不进日志，面板标签与 stats 签到收入都读不到", want)
 		}
+	}
+}
+
+func TestInternationalManualCheckin(t *testing.T) {
+	if noExplicitCheckin(provider.WorkBuddyAI) {
+		t.Error("国际版应允许单账号和批量签到")
 	}
 }

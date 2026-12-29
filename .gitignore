@@ -41,3 +41,13 @@ Thumbs.db
 github_token.txt
 HANDOFF.md
 GO多平台发布备忘.md
+
+# 本地验证、账号快照和安装目录
+/upgrade-tmp/
+/archive/
+.env
+.env.*
+!.env.example
+*.local.json
+*_live_test.go
+*.bak

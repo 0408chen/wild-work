@@ -18,8 +18,8 @@ const (
 	// 两区分开各持一份常量（渠道包之间不共享实现）。
 	clientUA      = "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0"
 	clientVersion = "5.8.3" // X-IDE-Version = 桌面版本（不是 CLI 版本）
-	originRef  = WBAIHost
-	wbaiDomain = "www.workbuddy.ai"
+	originRef     = WBAIHost
+	wbaiDomain    = "www.workbuddy.ai"
 
 	// EpCatalog 模型目录（国际版专用路径）。
 	EpCatalog = "/v2/enterprises/personal/models"
@@ -33,9 +33,9 @@ const (
 	// EpRefresh 刷新 token（X-Refresh-Token 专属端点）。
 	EpRefresh = "/v2/plugin/auth/token/refresh"
 	// EpUserResource 余额（所有套餐聚合）。
-	EpUserResource = "/v2/billing/meter/get-user-resource"
-	// EpDailyCheckin 每日签到（国际版当前未开启，返回 code=10001）。
-	EpDailyCheckin = "/v2/billing/meter/daily-checkin"
+	EpUserResource    = "/v2/billing/meter/get-user-resource"
+	EpCheckinActivity = "/billing/meter/checkin-activity-status"
+	EpDailyCheckin    = "/billing/meter/daily-checkin"
 
 	// 登录三端点（与国内版路径完全相同，仅 host 不同）。
 	EpAuthState = "/v2/plugin/auth/state?platform=CLI"
@@ -81,15 +81,6 @@ var extraModels = []provider.ModelInfo{
 	{ID: "deepseek-v3", Name: "Deepseek-V3", ContextWindow: 192_000, MaxTokens: 32_000},
 	{ID: "glm-5.1", Name: "GLM-5.1", ContextWindow: 1_000_000, MaxTokens: 48_000},
 	{ID: "glm-5v-turbo", Name: "GLM-5V-Turbo", ContextWindow: 256_000, MaxTokens: 32_000},
-}
-
-// freeModels 实测 x0.00 且可用的免费模型，按优先级排列。
-// 每日活跃任务（见 client.DailyCheckin）只用这些模型，确保不扣积分。
-var freeModels = []string{
-	"deepseek-v4.1-flash",
-	"hy3",
-	"hy4-preview",
-	"hy4-preview-f",
 }
 
 // staticModels 静态兜底模型表：目录接口不可用时的 fallback。

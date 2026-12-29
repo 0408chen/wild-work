@@ -85,7 +85,7 @@ func New() *Client {
 //
 // TraeCode 与 TraeWork 是**同一上游的不同 function**，账号体系相同，
 // 因此二者共用一份凭证（调用方应共享同一个 pool，避免 refresh token 轮换冲突）；
-// 差异只在 function 与定价分组口径。
+// 代码版使用 agent v3 对话端点及独立的定价分组。
 func NewTraeCode() *Client {
 	c := New()
 	c.Function = FunctionCode
@@ -204,11 +204,30 @@ func normalizeExpiresAt(v int64) int64 {
 }
 
 func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {
-	req, err := http.NewRequest(http.MethodPost, c.agentBase()+EpChat, bytes.NewReader(PrepareBody(body, c.Function)))
+	endpoint := EpChat
+	var payload []byte
+	if c.Function == FunctionCode {
+		endpoint = agentTask
+		payload, err = prepareAgent(body, a)
+		if err != nil {
+			return nil, 400, []byte(err.Error()), nil
+		}
+	} else {
+		payload = PrepareBody(body, c.Function)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.agentBase()+endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, 0, nil, err
 	}
 	SOLOHeaders(req, a, true)
+	if endpoint == agentTask {
+		for _, prefix := range []string{"X-App-Version", "X-Ide-Version"} {
+			req.Header.Set(prefix, "3.4.42")
+			req.Header.Set(prefix+"-Code", "20261217")
+		}
+		req.Header.Set("X-Request-Id", agentID())
+		req.Header.Set("X-User-Region", "CN")
+	}
 	req, cancel := idle.WithCancel(req)
 	hc := c.HTTP
 	if c.StreamHTTP != nil {
@@ -217,15 +236,21 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
-		log.Printf("traework chat_stream uid=%s: transport error: %v", a.UID, err)
+		log.Printf("traework chat_stream: transport error %T", err)
 		return nil, 0, nil, err
 	}
 	if resp.StatusCode >= 400 {
-		cancel()
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		cancel()
 		resp.Body.Close()
 		kind := Classify(resp.StatusCode, string(raw))
-		log.Printf("traework chat_stream uid=%s: upstream %d %s body=%s", a.UID, resp.StatusCode, kind, truncate(string(raw), 200))
+		log.Printf("traework chat_stream: upstream %d %s", resp.StatusCode, kind)
+		if endpoint == agentTask && resp.StatusCode == 403 && bytes.Contains(raw, []byte("U002")) {
+			var denied struct{ Code int }
+			if json.Unmarshal(raw, &denied) == nil && denied.Code == 4011 {
+				return nil, 502, []byte(`{"error":{"type":"upstream_error","code":"trae_4011","message":"Trae rejected this agent request (403, 4011 U002). Check the agent tool list and upstream access."}}`), nil
+			}
+		}
 		return nil, resp.StatusCode, raw, nil
 	}
 	// 成功分支：cancel 所有权交给 idle.Monitor（其 Close 会 cancel；静默超时也会 cancel）。
