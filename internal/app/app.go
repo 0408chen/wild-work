@@ -71,7 +71,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.15.4"
+const Version = "2.15.4-fork.1"
 
 const (
 	loginTimeout   = 5 * time.Minute

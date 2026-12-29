@@ -4559,3 +4559,29 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 - `go build ./...`、`go vet ./...`、`go test ./...` 全通过；`node scripts/ui-static-check.mjs` 通过。
 - 回归：`internal/server/handler_models_audio_test.go` 5 例。
 - **上游请求纪律（§0.1）**：本轮未新增任何真实上游请求。
+
+---
+
+# wild-work v2.15.4-fork.1
+
+本分支基于上游 v2.15.4，新增 WorkBuddy 国际版签到，更新 TraeCode 对话接口。已有用户可继续使用原来的本地端口、API 密钥和模型前缀。
+
+## WorkBuddy 国际版签到
+
+- 管理面板支持单账号签到、批量签到和按全局时间定时签到。可以为单个账号暂停签到。
+- 领取前先查询官方活动状态。当天已签到的账号会跳过领取，活动未开放、登录失效和请求失败会分别提示。
+- 签到后刷新余额，按官方回执记录奖励。将鼠标悬停在签到状态上，可查看上游返回的连签天数、累计天数及奖励明细。
+- 签到不再自动发送模型对话。
+
+## TraeCode 对话
+
+- `traecode/` 渠道接入 Agent v3，支持文本历史、流式回复和分片工具调用。继续与 TraeWork 共用账号，`traework/` 的对话接口保持不变。
+- 遇到上游拒绝请求的 `4011 U002` 时，网关会返回 `trae_4011`，方便区分上游限制和本地密钥错误。
+- 当前仅支持文本输入。未提供工具的请求仍可能被上游拒绝。
+
+## 下载与升级
+
+- Windows 64 位请选择 `wild-work-windows-amd64.exe`。
+- Linux x86-64 请选择 `wild-work-linux-amd64`，ARM64 请选择 `wild-work-linux-arm64`。下载后请为文件添加执行权限。
+- 升级前请退出程序，备份原可执行文件、`config.json`、`auths/` 和 `data/`。仅替换可执行文件，保留原文件名和数据目录，重启后刷新管理面板。
+- 本版不提供 macOS 预编译包。
