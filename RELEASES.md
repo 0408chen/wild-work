@@ -4585,3 +4585,24 @@ ledger/stats 文件，而 `App.Close()` 原先不等它收尾 —— Windows 上
 - Linux x86-64 请选择 `wild-work-linux-amd64`，ARM64 请选择 `wild-work-linux-arm64`。下载后请为文件添加执行权限。
 - 升级前请退出程序，备份原可执行文件、`config.json`、`auths/` 和 `data/`。仅替换可执行文件，保留原文件名和数据目录，重启后刷新管理面板。
 - 本版不提供 macOS 预编译包。
+
+---
+
+# wild-work v2.15.4-fork.2
+
+## TraeCode 支持图片输入
+
+- 现在可以将截图或照片和问题一起发送给支持视觉的 TraeCode 模型。使用 `traecode/deepseek-v4.1-flash` 时，保留原模型名即可，无需更改接口地址或 API 密钥。
+- 支持在用户消息中使用 OpenAI 格式的 `image_url`，图片需为内联 Base64 数据，例如 `data:image/png;base64,...`。支持 PNG、JPEG、WebP 和 GIF，暂不支持远程图片链接。
+- 每次请求最多包含 16 张图片，单张解码后不超过 5 MiB，合计不超过 10 MiB。历史消息中的图片也计入限制。
+- 图片上传失败时会返回错误，避免模型在缺少图片的情况下继续回答。纯文本对话、流式回复及工具调用沿用原有流程。
+
+## 隐私提示
+
+图片会上传到 Trae。客户端重发历史消息时，其中的图片也会重新上传。发送截图前，请遮挡密钥、个人资料和其他敏感信息。
+
+## 下载与升级
+
+- Windows 64 位请选择 `wild-work-windows-amd64.exe`。
+- Linux x86-64 请选择 `wild-work-linux-amd64`，ARM64 请选择 `wild-work-linux-arm64`。下载后请添加执行权限。
+- 升级前退出程序，备份原可执行文件、`config.json`、`auths/` 和 `data/`。仅替换可执行文件，保留原文件名和数据目录。重启后刷新管理面板。
