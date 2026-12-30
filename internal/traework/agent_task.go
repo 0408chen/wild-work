@@ -23,7 +23,7 @@ func agentID() string {
 func agentJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // The agent endpoint needs the entire transcript on every turn.
-func prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
+func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	var o agentMap
 	if err := json.Unmarshal(src, &o); err != nil {
 		return nil, err
@@ -33,6 +33,8 @@ func prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	if model == "" {
 		return nil, fmt.Errorf("missing TraeCode model")
 	}
+	var images []agentImage
+	total := 0
 	var p strings.Builder
 	msgs, _ := o["messages"].([]any)
 	for _, v := range msgs {
@@ -52,9 +54,25 @@ func prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 		case []any:
 			for _, part := range content {
 				block, _ := part.(agentMap)
+				if block["type"] == "image_url" || block["type"] == "input_image" || block["type"] == "image" || block["image_url"] != nil {
+					if role != "user" {
+						return nil, fmt.Errorf("TraeCode images require user role")
+					}
+					im, err := decodeAgentImage(block)
+					if err != nil {
+						return nil, err
+					}
+					total += len(im.data)
+					if total > 2*maxAgentImage || len(images) >= 16 {
+						return nil, fmt.Errorf("TraeCode accepts up to 16 images and 10 MiB total")
+					}
+					images = append(images, im)
+					fmt.Fprintf(&p, "[image %d]\n", len(images))
+					continue
+				}
 				text, ok := block["text"].(string)
 				if !ok {
-					return nil, fmt.Errorf("TraeCode agent only supports text input in this build")
+					return nil, fmt.Errorf("unsupported TraeCode content block")
 				}
 				p.WriteString(text)
 				p.WriteByte('\n')
@@ -100,14 +118,31 @@ func prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	if fn != Function && fn != "solo_agent_lite" {
 		fn = FunctionCode
 	}
-	return json.Marshal(agentMap{
+	parts := []agentMap{{"type": "text", "text_content": prompt}}
+	input := agentMap{"id": strings.ReplaceAll(agentID(), "-", "")[:24]}
+	body := agentMap{
 		"conversation_id": agentID(), "session_id": agentID(), "user_id": a.UID, "device_id": a.DeviceID,
 		"agent_type": fn, "agent_id": fn, "agent_name": fn, "function": fn, "agent_version": "v3",
 		"config_name": model, "model_name": model + "__dev", "config_source": 1, "mode_type": 0, "access_type": 1, "ide_version": "3.4.42",
-		"user_input":          agentMap{"id": strings.ReplaceAll(agentID(), "-", "")[:24], "messages": []agentMap{{"type": "text", "text_content": prompt}}},
+		"user_input":          input,
 		"render_context":      agentMap{"variables": agentJSON(agentMap{"user_input": prompt, "date": time.Now().Format("2006-01-02"), "workspace_path": ""})},
 		"available_tool_list": labels, "mcp_tool_list": servers, "mcp_tool_name": agentMap{"local": names},
-	})
+	}
+	if len(images) > 0 {
+		query := []agentMap{{"type": "text", "data": agentMap{"content": prompt}}}
+		for _, im := range images {
+			id, err := c.uploadAgentImage(a, im)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, agentMap{"type": "image", "image_id": id})
+			query = append(query, agentMap{"type": "image", "data": agentMap{"image_id": id}})
+		}
+		input["query"] = agentJSON(query)
+		body["query"] = input["query"]
+	}
+	input["messages"] = parts
+	return json.Marshal(body)
 }
 
 // Keep interleaved calls separate until the final event.

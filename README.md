@@ -36,7 +36,7 @@
 | WorkBuddyCN（CodeBuddy） | `workbuddy/*` | 浏览器登录 | WorkBuddy 国内版 |
 | WorkBuddyAI | `workbuddyai/*` | 浏览器登录 | WorkBuddy 国际版，与国内版完全独立 |
 | TraeWork | `traework/*` | 浏览器登录 | |
-| TraeCode | `traecode/*` | 复用 TraeWork 账号 | 通过 `create_agent_task` 处理文本、历史和工具调用。仅支持文本输入，未提供工具的请求可能被上游拒绝 |
+| TraeCode | `traecode/*` | 复用 TraeWork 账号 | 通过 `create_agent_task` 处理文本、图片、历史和工具调用。支持内联 Base64 图片（PNG、JPEG、GIF、WebP），单张最多 5 MiB，每次最多 16 张、合计 10 MiB。历史图片会随请求重新上传至 Trae。未提供工具的请求可能被上游拒绝 |
 | QoderCN | `qodercn/*` | 浏览器登录 | |
 | QoderCOM | `qodercom/*` | 浏览器登录 | Qoder 国际版 |
 | 千问办公 | `qwenwork/*` | 浏览器登录 | |

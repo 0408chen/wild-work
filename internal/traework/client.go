@@ -208,7 +208,10 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	var payload []byte
 	if c.Function == FunctionCode {
 		endpoint = agentTask
-		payload, err = prepareAgent(body, a)
+		payload, err = c.prepareAgent(body, a)
+		if _, ok := err.(*uploadFailure); ok {
+			return nil, 502, []byte(err.Error()), nil
+		}
 		if err != nil {
 			return nil, 400, []byte(err.Error()), nil
 		}
@@ -221,12 +224,7 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 	}
 	SOLOHeaders(req, a, true)
 	if endpoint == agentTask {
-		for _, prefix := range []string{"X-App-Version", "X-Ide-Version"} {
-			req.Header.Set(prefix, "3.4.42")
-			req.Header.Set(prefix+"-Code", "20261217")
-		}
-		req.Header.Set("X-Request-Id", agentID())
-		req.Header.Set("X-User-Region", "CN")
+		agentHeaders(req)
 	}
 	req, cancel := idle.WithCancel(req)
 	hc := c.HTTP
