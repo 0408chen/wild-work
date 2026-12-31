@@ -24,7 +24,8 @@ import (
 // 也有「浏览器授权登录」（internal/login_raccoon，复用本包 protocol*.go 的协议工具）。
 // 本包只负责上游调用与桌面协议底层能力。
 type Client struct {
-	HTTP *http.Client
+	dailyBusy sync.Map // 每个账号只允许一条领取流程。
+	HTTP      *http.Client
 	// StreamHTTP 专供对话流式请求：**无总超时**。
 	//
 	// 为什么必须分开：http.Client.Timeout 是整请求上限（计时器在 Do() 返回后继续跑，

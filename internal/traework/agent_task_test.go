@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"wild-work/internal/auth"
+	"wild-work/internal/provider"
 )
 
 func TestAgentV3Local(t *testing.T) {
@@ -75,7 +76,41 @@ func TestAgentDeniedLocal(t *testing.T) {
 	c.AgentHost = server.URL
 	c.StreamHTTP = server.Client()
 	_, code, raw, _ := c.ChatStream(&auth.Auth{}, []byte(agentJSON(agentMap{"model": "minimax-m4", "messages": []agentMap{{"role": "user", "content": "hello"}}})))
-	if code != 502 || !strings.Contains(string(raw), "trae_4011") {
+	if code != 403 || c.Classify(code, string(raw)) != provider.ErrPassthrough || !strings.Contains(string(raw), "trae_4011") {
 		t.Fatalf("%d", code)
+	}
+}
+
+func TestAgentCompactHistory(t *testing.T) {
+	history := "private-marker" + strings.Repeat("x", 270000)
+	src := agentMap{"model": "test", "messages": []agentMap{{"role": "user", "content": history}, {"role": "assistant", "content": "answer"}, {"role": "user", "content": "latest"}}}
+	b, err := NewTraeCode().prepareAgent([]byte(agentJSON(src)), &auth.Auth{})
+	if err != nil || strings.Count(string(b), "private-marker") != 1 || !strings.Contains(string(b), "answer") || !strings.Contains(string(b), "latest") || len(b) > 300000 {
+		t.Fatal(err, len(b))
+	}
+}
+func TestAgentRefusalKinds(t *testing.T) {
+	for _, v := range []struct {
+		code int64
+		msg  string
+		want provider.ErrKind
+	}{{4011, "access_rejected [U002]", provider.ErrPassthrough}, {4011, "rate limit", provider.ErrSoftRate}, {1005, "plan", provider.ErrHardCredit}, {4011, "other", provider.ErrClient}} {
+		if got := (&SOLOStreamError{Code: v.code, Msg: v.msg}).Kind(); got != v.want {
+			t.Fatal(v, got)
+		}
+	}
+}
+
+func TestAgentDenialEvent(t *testing.T) {
+	input := "event: error\ndata: " + agentJSON(agentMap{"code": 4011, "message": "access_rejected [U002] private-marker"}) + "\n\n"
+	_, err := AggregateWithModel(strings.NewReader(input), "test")
+	se, ok := err.(*SOLOStreamError)
+	if !ok || se.Kind() != provider.ErrPassthrough || strings.Contains(err.Error(), "private-marker") {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	_, err = NewTraeCode().Stream(w, strings.NewReader(input), "test")
+	if err == nil || !strings.Contains(w.Body.String(), "trae_4011") || strings.Contains(w.Body.String(), "private-marker") {
+		t.Fatal(err, w.Body.String())
 	}
 }

@@ -851,7 +851,7 @@ function varyColor(hex, i) {
 // WorkBuddy 国际版支持手动、批量和定时签到。
 // 千问办公无签到活动；OpenCodeZen 与 Kilo 是免密渠道，
 // 无账号概念（也无积分）。
-// 小浣熊已实现签到（setting_info 触发每日积分落账，见 internal/raccoon/checkin.go），支持手动按钮。
+// 小浣熊已实现签到（按当日领取状态和积分流水核验，见 internal/raccoon/checkin.go），支持手动按钮。
 // MonkeyCode 已实现签到（POST {console}/api/v1/users/wallet/checkin，见 internal/monkeycode/checkin.go），
 // 故**不在**本名单内：它要有手动按钮，也要参与批量签到。
 // Loomy 同样已实现签到（宠物每日打工奖励，见 internal/loomy/checkin.go），故也在名单外。
@@ -1435,6 +1435,12 @@ function checkinStatusTag(a) {
   if (a.last_checkin_ok) {
     const ok = a.group === "workbuddyai" && msg ? msg.split(" · ")[0] : (msg && msg !== "ok" ? msg : "签到成功");
     return `<span class="tag ok" title="${esc(msg || "签到成功")}">${esc(ok)}</span>`;
+  }
+  if (a.group === "raccoon" && msg.startsWith("待官网验证")) {
+    return `<a class="tag neutral" href="https://www.xiaohuanxiong.com/work/home" target="_blank" rel="noopener noreferrer" title="${esc(msg)}">去官网领取 ↗</a>`;
+  }
+  if (a.group === "raccoon" && /^(状态未知|每日领取未开放|签到进行中)/.test(msg)) {
+    return `<span class="tag neutral" title="${esc(msg)}">${esc(msg.split("：")[0])}</span>`;
   }
   if (CHECKIN_PENDING_RE.test(msg)) {
     return `<span class="tag neutral" title="${esc(msg)}">${esc(msg)}</span>`;
@@ -2145,7 +2151,9 @@ async function checkin(uid) {
     // 无资格优先于「可重试」：该状态 retryable 仍为 true（上游可能在当天补发资格，
     // 窗口内重试是免费的），但对**当前**这个账号说「会自动重试」会让人白等，
     // 故这里明说「无需重试」并点出这不是工具故障。
-    if (CHECKIN_NO_ELIGIBILITY_RE.test(r.msg || "")) {
+    if (/^(待官网验证|状态未知|每日领取未开放|签到进行中)/.test(r.msg || "")) {
+      toast(r.msg);
+    } else if (CHECKIN_NO_ELIGIBILITY_RE.test(r.msg || "")) {
       toast(`无领取资格：${r.msg}`);
     } else if (!r.ok && r.retryable) {
       // 未达成且可重试（活动尚未创建/上游瞬时故障）：说明会自动重试，避免用户看到

@@ -1474,6 +1474,11 @@ func (h *Handler) serveRotation(
 			// 流内嵌错误（如 qwenwork 402 权益不足）此时已带分类：模型级冷却，
 			// 下一次请求挑号即「模型全冷」，自动走降级链顶替；本次仍返回错误。
 			var asec provider.StreamErrorClassifier
+			if rt.Kind == provider.TraeCode && errors.As(err, &asec) && asec.Kind() == provider.ErrPassthrough {
+				statRow.Status = http.StatusForbidden
+				writeOpenAIError(w, http.StatusForbidden, "trae_4011", "Trae rejected the agent request (4011 U002). Check access, tools and history size.")
+				return
+			}
 			if errors.As(err, &asec) && asec.Kind() == provider.ErrHardCredit {
 				rt.Pool.CooldownModel(acct.UID, model, h.hardCooldown(), "402 权益不足")
 				log.Printf("model cooldown (aggregate 402) platform=%s uid=%s model=%s cooldown=%s",

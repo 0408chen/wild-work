@@ -23,6 +23,12 @@ var sessionDeadMarkers = []string{"login", "token 失效", "token invalid", "ses
 // 触发 12h 硬冷却，且 401 会绕过自愈重登——对齐 qodercn/qodercom/qwenwork
 // 的「状态码 → hard 标记」判定顺序。
 func Classify(status int, body string) provider.ErrKind {
+	if status == http.StatusForbidden && strings.Contains(body, "trae_4011") {
+		var reply struct{ Error struct{ Code string } }
+		if json.Unmarshal([]byte(body), &reply) == nil && reply.Error.Code == "trae_4011" {
+			return provider.ErrPassthrough
+		}
+	}
 	lower := strings.ToLower(body)
 	if status == http.StatusUnauthorized {
 		for _, m := range sessionDeadMarkers {
@@ -243,10 +249,14 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 		resp.Body.Close()
 		kind := Classify(resp.StatusCode, string(raw))
 		log.Printf("traework chat_stream: upstream %d %s", resp.StatusCode, kind)
-		if endpoint == agentTask && resp.StatusCode == 403 && bytes.Contains(raw, []byte("U002")) {
-			var denied struct{ Code int }
-			if json.Unmarshal(raw, &denied) == nil && denied.Code == 4011 {
-				return nil, 502, []byte(`{"error":{"type":"upstream_error","code":"trae_4011","message":"Trae rejected this agent request (403, 4011 U002). Check the agent tool list and upstream access."}}`), nil
+		if endpoint == agentTask && resp.StatusCode == http.StatusForbidden {
+			var denied struct {
+				Code    int
+				Message string
+			}
+			if json.Unmarshal(raw, &denied) == nil && denied.Code == 4011 && isAgentRefusal(denied.Message) {
+				msg := fmt.Sprintf("Trae rejected the agent request (4011 U002, %d bytes). Check access and the client tool list. For long sessions, reduce history before retrying.", len(payload))
+				return nil, http.StatusForbidden, []byte(agentJSON(agentMap{"error": agentMap{"type": "access_rejected", "code": "trae_4011", "message": msg}})), nil
 			}
 		}
 		return nil, resp.StatusCode, raw, nil

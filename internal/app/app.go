@@ -71,7 +71,7 @@ import (
 )
 
 // Version 版本号。
-const Version = "2.15.4-fork.2"
+const Version = "2.15.4-fork.3"
 
 const (
 	loginTimeout   = 5 * time.Minute
@@ -598,7 +598,7 @@ func (a *App) SetCustomChannelsSyncer(fn func(channels []custom.ChannelConfig)) 
 // 千问办公无签到活动且每日积分服务端被动发放，无需领取/保活。
 // QoderCN/QoderCOM 已实现 campaigns 签到，支持手动按钮（上游同一套机制）。
 // 智谱清言已实现 activity-api 每日签到，支持手动按钮。
-// 小浣熊已实现 setting_info 触发每日积分落账（见 internal/raccoon/checkin.go，R65），支持手动按钮。
+// 小浣熊已实现每日积分领取状态核验（见 internal/raccoon/checkin.go，R65），支持手动按钮。
 // MonkeyCode 已实现签到（POST {console}/api/v1/users/wallet/checkin，见 internal/monkeycode/checkin.go），
 // 支持手动按钮并参与批量签到 —— 故**不在**本名单内（2026-10-17 起，此前误列为「无签到」）。
 // Loomy 已实现签到（宠物每日打工奖励，POST /api/v1/pet-work/rewards，0~1000 分），

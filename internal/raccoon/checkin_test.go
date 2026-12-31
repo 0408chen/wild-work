@@ -1,11 +1,15 @@
 package raccoon
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"wild-work/internal/auth"
 	"wild-work/internal/provider"
@@ -54,13 +58,12 @@ func TestCheckinClaimed(t *testing.T) {
 	}
 }
 
-// TestCheckinAlready 当天已领过（popups 为空数组）→ already_claimed。
-//
-// 幂等语义：上游按天去重，重复调用不再发放，此时必须判成「当日完成」，
-// **不得**判成 no_campaign（那会让调度器整天重试）。
+func alreadyResponse() string {
+	return fmt.Sprintf(`{"code":0,"data":{"daily_point_claim":{"status":"claimed","business_date":"%s"}}}`, time.Now().In(beijingDay).Format(time.DateOnly))
+}
 func TestCheckinAlready(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":0,"data":{"available_points":3896,"point_grant_popups":[]}}`))
+		_, _ = w.Write([]byte(alreadyResponse()))
 	}))
 	defer srv.Close()
 
@@ -78,8 +81,6 @@ func TestCheckinAlready(t *testing.T) {
 	}
 }
 
-// TestCheckinMissingPopupsField 上游未下发 popups 字段（形状突变）时按「已领」处理，
-// 不得误判成「领到了 0 分」或报错——本渠道字段缺失与空数组同义。
 func TestCheckinMissingPopupsField(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"code":0,"data":{"available_points":100}}`))
@@ -92,8 +93,8 @@ func TestCheckinMissingPopupsField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DailyCheckinReport: %v", err)
 	}
-	if rep.Status != provider.CheckinAlready {
-		t.Fatalf("Status = %v, want already_claimed", rep.Status)
+	if rep.Status != provider.CheckinError || !strings.Contains(rep.Msg, "状态未知") {
+		t.Fatalf("Status = %v, want unknown", rep.Status)
 	}
 }
 
@@ -151,8 +152,6 @@ func TestCheckinServerErrorRetryable(t *testing.T) {
 	}
 }
 
-// TestCheckinMultiplePopups popups 含多条（如 daily + desktop_login）时金额求和、
-// 且仍算 claimed。上游未来新增发放种类不应被漏算。
 func TestCheckinMultiplePopups(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"code":0,"data":{"available_points":500,"point_grant_popups":[
@@ -168,8 +167,8 @@ func TestCheckinMultiplePopups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DailyCheckinReport: %v", err)
 	}
-	if rep.Status != provider.CheckinClaimed || rep.Amount != 350 {
-		t.Fatalf("Status=%v Amount=%d, want claimed/350", rep.Status, rep.Amount)
+	if rep.Status != provider.CheckinClaimed || rep.Amount != 300 {
+		t.Fatalf("Status=%v Amount=%d, want claimed/300", rep.Status, rep.Amount)
 	}
 }
 
@@ -180,7 +179,7 @@ func TestDailyCheckinWrapper(t *testing.T) {
 	}))
 	defer claimed.Close()
 	already := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":0,"data":{"available_points":1,"point_grant_popups":[]}}`))
+		_, _ = w.Write([]byte(alreadyResponse()))
 	}))
 	defer already.Close()
 
@@ -201,7 +200,7 @@ func TestCheckinUsesAuthBase(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		_, _ = w.Write([]byte(`{"code":0,"data":{"available_points":1,"point_grant_popups":[]}}`))
+		_, _ = w.Write([]byte(alreadyResponse()))
 	}))
 	defer srv.Close()
 
@@ -213,5 +212,81 @@ func TestCheckinUsesAuthBase(t *testing.T) {
 	}
 	if gotPath != EpOfficeSettingInfo {
 		t.Fatalf("请求路径 = %q, want %q", gotPath, EpOfficeSettingInfo)
+	}
+}
+
+func TestDailyClaimFlow(t *testing.T) {
+	today := time.Now().In(beijingDay).Format(time.DateOnly)
+	stale := `{"code":0,"data":{"daily_point_claim":{"status":"claimed","business_date":"2020-01-01"},"point_grant_popups":[{"source":"desktop_login","points":3000}]}}`
+	empty := `{"code":0,"data":{"items":[]}}`
+	receipt := fmt.Sprintf(`{"code":0,"data":{"items":[{"biz_type":"daily_grant","points":300,"grant_at":"%sT00:00:00+08:00"}]}}`, today)
+	ready := `{"code":0,"data":{"claim_token":"test-only","captcha_required":false}}`
+	for _, tt := range []struct {
+		name, bills, prep, result, msg string
+		status                         provider.CheckinStatus
+	}{
+		{"bill", receipt, "", "", "今日已领取", provider.CheckinAlready},
+		{"verify", empty, `{"code":0,"data":{"claim_token":"test-only"}}`, "", "待官网验证", provider.CheckinError},
+		{"done", empty, `{"code":1000204}`, "", "今日已领取", provider.CheckinAlready},
+		{"direct", empty, ready, `{"code":0,"data":{"status":"claimed","granted_points":300}}`, "+300", provider.CheckinClaimed},
+		{"challenge", empty, ready, `{"code":1000201}`, "待官网验证", provider.CheckinError},
+		{"failed", empty, ready, `{"code":500,"message":"test-only"}`, "领取失败", provider.CheckinError},
+		{"missing", empty, `{"code":0,"data":{}}`, "", "状态未知", provider.CheckinError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case EpOfficeSettingInfo:
+					io.WriteString(w, stale)
+				case "/api/web/points/v2/bills":
+					io.WriteString(w, tt.bills)
+				case dailyPath + "/prepare":
+					if tt.prep == "" || r.Method != "POST" {
+						t.Error("unexpected prepare")
+					}
+					io.WriteString(w, tt.prep)
+				case dailyPath:
+					b, _ := io.ReadAll(r.Body)
+					if tt.result == "" || r.Method != "POST" || string(b) != `{"claim_token":"test-only"}` {
+						t.Error("unexpected claim")
+					}
+					io.WriteString(w, tt.result)
+				default:
+					t.Error("unexpected request")
+				}
+			}))
+			defer srv.Close()
+			c := New()
+			c.AuthBase = srv.URL
+			r, err := c.DailyCheckinReport(&auth.Auth{UID: "local"})
+			if err != nil || r.Status != tt.status || !strings.Contains(r.Msg, tt.msg) || strings.Contains(r.Msg, "test-only") {
+				t.Fatal(r, err)
+			}
+		})
+	}
+}
+
+func TestCheckinBillForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == dailyPath+"/prepare" {
+			io.WriteString(w, `{"code":1000204}`)
+			return
+		}
+		w.WriteHeader(403)
+	}))
+	defer srv.Close()
+	c := New()
+	c.AuthBase = srv.URL
+	rep, err := c.DailyCheckinReport(&auth.Auth{UID: "local"})
+	if err != nil || rep.Status != provider.CheckinAlready {
+		t.Fatal(rep, err)
+	}
+}
+func TestClaimBusinessDay(t *testing.T) {
+	for _, ts := range []string{"1735660800", "1735660800000"} {
+		d := dailyClaim{Timestamp: json.Number(ts)}
+		if d.day() != "2025-01-01" {
+			t.Fatal(d.day())
+		}
 	}
 }

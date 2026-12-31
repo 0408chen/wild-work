@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"wild-work/internal/auth"
@@ -37,9 +38,13 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	total := 0
 	var p strings.Builder
 	msgs, _ := o["messages"].([]any)
+	lastTurn := 0
 	for _, v := range msgs {
 		m, _ := v.(agentMap)
 		role, _ := m["role"].(string)
+		if role == "user" {
+			lastTurn = p.Len()
+		}
 		if role == "developer" {
 			role = "system"
 		}
@@ -83,7 +88,8 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 		}
 		p.WriteString("\n\n")
 	}
-	prompt := strings.TrimSpace(p.String())
+	transcript := p.String()
+	prompt := strings.TrimSpace(transcript)
 	if prompt == "" {
 		return nil, fmt.Errorf("missing TraeCode messages")
 	}
@@ -93,12 +99,13 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	tools, _ := o["tools"].([]any)
 	names, labels := []string{}, []string{}
 	defs, servers := []agentMap{}, []agentMap{}
+	seen := map[string]bool{}
 	choice, _ := o["tool_choice"].(string)
 	for _, v := range tools {
 		t, _ := v.(agentMap)
 		f, _ := t["function"].(agentMap)
 		n, _ := f["name"].(string)
-		if n == "" || choice == "none" || (choice != "" && choice != "auto" && choice != "required" && choice != n) {
+		if n == "" || seen[n] || choice == "none" || (choice != "" && choice != "auto" && choice != "required" && choice != n) {
 			continue
 		}
 		schema, _ := f["parameters"].(string)
@@ -106,6 +113,7 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 			schema = "{}"
 		}
 		desc, _ := f["description"].(string)
+		seen[n] = true
 		label := "mcp__local__" + n
 		names = append(names, n)
 		labels = append(labels, label)
@@ -118,7 +126,17 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 	if fn != Function && fn != "solo_agent_lite" {
 		fn = FunctionCode
 	}
-	parts := []agentMap{{"type": "text", "text_content": prompt}}
+	// 长会话只在模板变量中保留完整历史。消息和图片查询保留末轮，避免重复携带历史。
+	// 512 KiB 是社区观察值，只用来选择精简格式，不截断历史或拒绝请求。
+	display := prompt
+	copies := 2
+	if len(images) > 0 {
+		copies = 4
+	}
+	if copies*len(agentJSON(prompt))+len(agentJSON(servers)) >= 512<<10 && lastTurn > 0 {
+		display = strings.TrimSpace(transcript[lastTurn:])
+	}
+	parts := []agentMap{{"type": "text", "text_content": display}}
 	input := agentMap{"id": strings.ReplaceAll(agentID(), "-", "")[:24]}
 	body := agentMap{
 		"conversation_id": agentID(), "session_id": agentID(), "user_id": a.UID, "device_id": a.DeviceID,
@@ -129,7 +147,7 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 		"available_tool_list": labels, "mcp_tool_list": servers, "mcp_tool_name": agentMap{"local": names},
 	}
 	if len(images) > 0 {
-		query := []agentMap{{"type": "text", "data": agentMap{"content": prompt}}}
+		query := []agentMap{{"type": "text", "data": agentMap{"content": display}}}
 		for _, im := range images {
 			id, err := c.uploadAgentImage(a, im)
 			if err != nil {
@@ -142,7 +160,11 @@ func (c *Client) prepareAgent(src []byte, a *auth.Auth) ([]byte, error) {
 		body["query"] = input["query"]
 	}
 	input["messages"] = parts
-	return json.Marshal(body)
+	payload, err := json.Marshal(body)
+	if err == nil {
+		log.Printf("traecode agent request bytes=%d prompt_bytes=%d tools=%d images=%d compact=%t", len(payload), len(prompt), len(labels), len(images), display != prompt)
+	}
+	return payload, err
 }
 
 // Keep interleaved calls separate until the final event.

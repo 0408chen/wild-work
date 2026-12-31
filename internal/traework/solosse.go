@@ -61,6 +61,10 @@ func (e *SOLOStreamError) Error() string {
 	return fmt.Sprintf("solo error code=%d msg=%s", e.Code, e.Msg)
 }
 
+func isAgentRefusal(msg string) bool {
+	return strings.Contains(msg, "access_rejected") && strings.Contains(msg, "[U002]")
+}
+
 // Kind 将 SSE 流内错误分类。
 //
 //	1005 → provider.ErrHardCredit（权益/余额不足 → 长冷却）
@@ -77,6 +81,13 @@ func (e *SOLOStreamError) Error() string {
 // 某账号闲置一分钟（风险不对称），不会造成危害。详见 AGENTS.md R39。
 func (e *SOLOStreamError) Kind() provider.ErrKind {
 	switch e.Code {
+	case 4011:
+		if isAgentRefusal(e.Msg) {
+			return provider.ErrPassthrough
+		}
+		if strings.Contains(strings.ToLower(e.Msg), "rate limit") {
+			return provider.ErrSoftRate
+		}
 	case 1005:
 		return provider.ErrHardCredit
 	case 3004, 9074:
@@ -131,6 +142,9 @@ func ParseSOLOLine(eventName, dataLine string) (*SOLOEvent, error) {
 		}
 		if v, ok := raw["message"].(string); ok {
 			ev.ErrorMessage = v
+			if ev.ErrorCode == 4011 && isAgentRefusal(v) {
+				ev.ErrorMessage = "access_rejected [U002]"
+			}
 		}
 	case "queue_begin", "request_wait_in_queue":
 		// 上游拥塞排队心跳：position 递减。透传给日志观测（限频由消费方控制）。
@@ -561,6 +575,9 @@ func streamOpts(w http.ResponseWriter, r io.Reader, onErr func(*SOLOStreamError)
 					return usage, se
 				}
 				code := "upstream_error"
+				if se.Kind() == provider.ErrPassthrough {
+					code = "trae_4011"
+				}
 				if se.Kind() == provider.ErrSoftRate {
 					code = "upstream_rate_limited"
 				}
